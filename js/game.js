@@ -1,7 +1,4 @@
-/* ==========================================================
-   Tactical Naval Combat - Praktikum Pertemuan 11 (ES6+ & DOM)
-   Bagian 1: Seleksi simpul DOM & pembangkit grid
-   ========================================================== */
+// Bagian 1: Seleksi simpul DOM & pembangkit grid
 const GRID_SIZE = 8;
 const boardPlayerEl = document.querySelector('#board-player');
 const boardBotEl    = document.querySelector('#board-bot');
@@ -10,6 +7,12 @@ const botHpEl       = document.querySelector('#bot-hp');
 const turnStatusEl  = document.querySelector('#turn-indicator');
 const battleLogEl   = document.querySelector('#battle-log');
 const resultModalEl = document.querySelector('#result-modal');
+
+// Elemen untuk Lab Challenge
+const statShotsEl    = document.querySelector('#stat-shots');
+const statHitsEl     = document.querySelector('#stat-hits');
+const statAccuracyEl = document.querySelector('#stat-accuracy');
+const enemyFleetEl   = document.querySelector('#enemy-fleet');
 
 // Konfigurasi armada kapal (array of objects)
 const FLEET_CONFIG = [
@@ -40,13 +43,15 @@ const renderOceanGrid = (containerEl, owner) => {
   containerEl.replaceChildren(fragment);
 };
 
-/* ==========================================================
-   Bagian 2: Penempatan kapal & seleksi atribut
-   ========================================================== */
+// Bagian 2: Penempatan kapal & seleksi atribut
 let state = {};
 
 const createEmptyMatrix = () =>
   Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(null));
+
+// Peta { namaKapal: sisaPetak } untuk melacak kapal yang tenggelam
+const createShipHpMap = () =>
+  Object.fromEntries(FLEET_CONFIG.map(({ name, size }) => [name, size]));
 
 const placeShipsRandomly = (matrix, boardEl, revealShips) => {
   FLEET_CONFIG.forEach(({ name, size }) => {
@@ -88,9 +93,7 @@ const placeShipsRandomly = (matrix, boardEl, revealShips) => {
   });
 };
 
-/* ==========================================================
-   Bagian 3: Event Delegation, Bot AI & Modal
-   ========================================================== */
+// Bagian 3: Log, skor, modal, dan Lab Challenge
 const addBattleLog = (message) => {
   const li = document.createElement('li');
   const time = new Date().toLocaleTimeString('id-ID');
@@ -102,6 +105,32 @@ const addBattleLog = (message) => {
 const updateScoreboard = () => {
   playerHpEl.textContent = state.playerHp;
   botHpEl.textContent = state.botHp;
+};
+
+/* ---- Lab Challenge 1: Panel statistik akurasi real-time ---- */
+const updateAccuracyPanel = () => {
+  const { totalShots, totalHits } = state;
+  const accuracy = totalShots > 0 ? (totalHits / totalShots) * 100 : 0;
+  statShotsEl.textContent = totalShots;
+  statHitsEl.textContent = totalHits;
+  statAccuracyEl.textContent = `${accuracy.toFixed(1)}%`;
+};
+
+/* ---- Lab Challenge 3: Indikator status tenggelam per kapal ---- */
+const renderEnemyFleetList = () => {
+  const fragment = document.createDocumentFragment();
+  FLEET_CONFIG.forEach(({ name, size }) => {
+    const li = document.createElement('li');
+    li.textContent = `${name} (${size} petak)`;
+    li.dataset.ship = name;
+    fragment.appendChild(li);
+  });
+  enemyFleetEl.replaceChildren(fragment);
+};
+
+const markEnemyShipSunk = (shipName) => {
+  const li = enemyFleetEl.querySelector(`[data-ship="${shipName}"]`);
+  if (li) li.classList.add('sunk');
 };
 
 const showGameOverModal = (isPlayerWin) => {
@@ -128,18 +157,45 @@ const renderAttackEffect = (cellEl, isHit) => {
   cellEl.replaceChildren(effectImg);
 };
 
-// Giliran serangan Bot AI
-const executeBotTurn = () => {
-  if (state.isGameOver) return;
+/* ---- Lab Challenge 2: Target Mode untuk Bot AI ---- */
+const isInsideGrid = (r, c) => r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE;
 
+// Masukkan petak bertetangga (atas, bawah, kiri, kanan) ke antrean target
+const queueAdjacentTargets = (r, c) => {
+  const neighbors = [
+    { r: r - 1, c },
+    { r: r + 1, c },
+    { r, c: c - 1 },
+    { r, c: c + 1 }
+  ];
+  neighbors
+    .filter(({ r: nr, c: nc }) => isInsideGrid(nr, nc) && !state.playerShots[nr][nc])
+    .filter(({ r: nr, c: nc }) => !state.targetQueue.some((t) => t.r === nr && t.c === nc))
+    .forEach((t) => state.targetQueue.push(t));
+};
+
+const pickBotTarget = () => {
+  // Target Mode: ambil dari antrean (lewati petak yang sudah ditembak)
+  while (state.targetQueue.length > 0) {
+    const next = state.targetQueue.shift();
+    if (!state.playerShots[next.r][next.c]) return next;
+  }
+
+  // Hunt Mode: tembak acak pada petak yang belum pernah ditembak
   const availableTargets = [];
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
       if (!state.playerShots[r][c]) availableTargets.push({ r, c });
     }
   }
+  return availableTargets[Math.floor(Math.random() * availableTargets.length)];
+};
 
-  const pick = availableTargets[Math.floor(Math.random() * availableTargets.length)];
+// Giliran serangan Bot AI
+const executeBotTurn = () => {
+  if (state.isGameOver) return;
+
+  const pick = pickBotTarget();
   state.playerShots[pick.r][pick.c] = true;
 
   const targetCell = boardPlayerEl.querySelector(
@@ -148,9 +204,16 @@ const executeBotTurn = () => {
   const shipData = state.playerMatrix[pick.r][pick.c];
 
   if (shipData) {
+    shipData.hit = true;
     state.playerHp--;
+    state.playerShipHp[shipData.shipName]--;
     renderAttackEffect(targetCell, true);
     addBattleLog(`BOT MENEMBAK (${pick.r + 1}, ${pick.c + 1}) -> HIT! ${shipData.shipName} terkena!`);
+    queueAdjacentTargets(pick.r, pick.c);
+
+    if (state.playerShipHp[shipData.shipName] === 0) {
+      addBattleLog(`${shipData.shipName} Anda tenggelam!`);
+    }
   } else {
     renderAttackEffect(targetCell, false);
     addBattleLog(`BOT MENEMBAK (${pick.r + 1}, ${pick.c + 1}) -> Meleset ke laut.`);
@@ -182,18 +245,27 @@ boardBotEl.addEventListener('click', (event) => {
 
   state.botShots[r][c] = true;
   state.isPlayerTurn = false;
+  state.totalShots++;
 
   const targetShip = state.botMatrix[r][c];
   if (targetShip) {
     state.botHp--;
+    state.totalHits++;
+    state.botShipHp[targetShip.shipName]--;
     renderAttackEffect(cell, true);
     addBattleLog(`ANDA MENEMBAK (${r + 1}, ${c + 1}) -> HIT! Mengenai kapal musuh!`);
+
+    if (state.botShipHp[targetShip.shipName] === 0) {
+      markEnemyShipSunk(targetShip.shipName);
+      addBattleLog(`${targetShip.shipName} musuh berhasil ditenggelamkan!`);
+    }
   } else {
     renderAttackEffect(cell, false);
     addBattleLog(`ANDA MENEMBAK (${r + 1}, ${c + 1}) -> Meleset.`);
   }
 
   updateScoreboard();
+  updateAccuracyPanel();
 
   if (state.botHp <= 0) {
     showGameOverModal(true);
@@ -217,6 +289,11 @@ const initGame = () => {
     botShots: createEmptyMatrix(),
     playerHp: 11,
     botHp: 11,
+    playerShipHp: createShipHpMap(),
+    botShipHp: createShipHpMap(),
+    targetQueue: [],
+    totalShots: 0,
+    totalHits: 0,
     botTimer: null,
     isPlayerTurn: true,
     isGameOver: false
@@ -230,7 +307,9 @@ const initGame = () => {
   renderOceanGrid(boardBotEl, 'bot');
   placeShipsRandomly(state.playerMatrix, boardPlayerEl, true);
   placeShipsRandomly(state.botMatrix, boardBotEl, false);
+  renderEnemyFleetList();
   updateScoreboard();
+  updateAccuracyPanel();
   addBattleLog('Pertempuran dimulai! Bidik koordinat pada Radar Musuh.');
 };
 
