@@ -1,4 +1,7 @@
-// 1. Seleksi simpul DOM utama menggunakan ES6 const
+/* ==========================================================
+   Tactical Naval Combat - Praktikum Pertemuan 11 (ES6+ & DOM)
+   Bagian 1: Seleksi simpul DOM & pembangkit grid
+   ========================================================== */
 const GRID_SIZE = 8;
 const boardPlayerEl = document.querySelector('#board-player');
 const boardBotEl    = document.querySelector('#board-bot');
@@ -37,11 +40,9 @@ const renderOceanGrid = (containerEl, owner) => {
   containerEl.replaceChildren(fragment);
 };
 
-// SEMENTARA: untuk menguji grid, hapus dua baris ini di Tahap 4
-renderOceanGrid(boardPlayerEl, 'player');
-renderOceanGrid(boardBotEl, 'bot');
-
-// ===== Bagian 2: Penempatan Kapal & Seleksi Atribut =====
+/* ==========================================================
+   Bagian 2: Penempatan kapal & seleksi atribut
+   ========================================================== */
 let state = {};
 
 const createEmptyMatrix = () =>
@@ -87,6 +88,154 @@ const placeShipsRandomly = (matrix, boardEl, revealShips) => {
   });
 };
 
-// SEMENTARA untuk uji Tahap 3 (hapus di Tahap 4)
-state.playerMatrix = createEmptyMatrix();
-placeShipsRandomly(state.playerMatrix, boardPlayerEl, true);
+/* ==========================================================
+   Bagian 3: Event Delegation, Bot AI & Modal
+   ========================================================== */
+const addBattleLog = (message) => {
+  const li = document.createElement('li');
+  const time = new Date().toLocaleTimeString('id-ID');
+  // textContent (bukan innerHTML) agar aman dari XSS
+  li.textContent = `[${time}] ${message}`;
+  battleLogEl.prepend(li);
+};
+
+const updateScoreboard = () => {
+  playerHpEl.textContent = state.playerHp;
+  botHpEl.textContent = state.botHp;
+};
+
+const showGameOverModal = (isPlayerWin) => {
+  state.isGameOver = true;
+  clearTimeout(state.botTimer);
+  const titleEl = document.querySelector('#modal-title');
+  const msgEl = document.querySelector('#modal-message');
+
+  titleEl.textContent = isPlayerWin ? 'KEMENANGAN ARMADA!' : 'ARMADA ANDA TENGGELAM!';
+  msgEl.textContent = isPlayerWin
+    ? 'Selamat Komandan! Seluruh kapal Bot AI berhasil dihancurkan.'
+    : 'Bot AI berhasil menenggelamkan seluruh kapal Anda. Coba strategi lain!';
+
+  // Tampilkan modal dengan menghapus class 'hidden' lewat classList
+  resultModalEl.classList.remove('hidden');
+};
+
+const renderAttackEffect = (cellEl, isHit) => {
+  const effectImg = document.createElement('img');
+  effectImg.src = isHit ? 'assets/images/explosion.png' : 'assets/images/splash.png';
+  effectImg.alt = isHit ? 'Ledakan' : 'Meleset';
+
+  cellEl.classList.add(isHit ? 'cell-hit' : 'cell-miss');
+  cellEl.replaceChildren(effectImg);
+};
+
+// Giliran serangan Bot AI
+const executeBotTurn = () => {
+  if (state.isGameOver) return;
+
+  const availableTargets = [];
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (!state.playerShots[r][c]) availableTargets.push({ r, c });
+    }
+  }
+
+  const pick = availableTargets[Math.floor(Math.random() * availableTargets.length)];
+  state.playerShots[pick.r][pick.c] = true;
+
+  const targetCell = boardPlayerEl.querySelector(
+    `[data-row="${pick.r}"][data-col="${pick.c}"]`
+  );
+  const shipData = state.playerMatrix[pick.r][pick.c];
+
+  if (shipData) {
+    state.playerHp--;
+    renderAttackEffect(targetCell, true);
+    addBattleLog(`BOT MENEMBAK (${pick.r + 1}, ${pick.c + 1}) -> HIT! ${shipData.shipName} terkena!`);
+  } else {
+    renderAttackEffect(targetCell, false);
+    addBattleLog(`BOT MENEMBAK (${pick.r + 1}, ${pick.c + 1}) -> Meleset ke laut.`);
+  }
+
+  updateScoreboard();
+
+  if (state.playerHp <= 0) {
+    showGameOverModal(false);
+  } else {
+    state.isPlayerTurn = true;
+    turnStatusEl.textContent = 'Giliran Anda: Klik Radar Musuh!';
+  }
+};
+
+// EVENT DELEGATION: cukup 1 listener pada kontainer #board-bot
+boardBotEl.addEventListener('click', (event) => {
+  if (!state.isPlayerTurn || state.isGameOver) return;
+
+  // Telusuri sel terdekat dari titik klik
+  const cell = event.target.closest('.cell');
+  if (!cell) return;
+
+  const r = Number(cell.dataset.row);
+  const c = Number(cell.dataset.col);
+
+  // Abaikan jika petak sudah pernah ditembak
+  if (state.botShots[r][c]) return;
+
+  state.botShots[r][c] = true;
+  state.isPlayerTurn = false;
+
+  const targetShip = state.botMatrix[r][c];
+  if (targetShip) {
+    state.botHp--;
+    renderAttackEffect(cell, true);
+    addBattleLog(`ANDA MENEMBAK (${r + 1}, ${c + 1}) -> HIT! Mengenai kapal musuh!`);
+  } else {
+    renderAttackEffect(cell, false);
+    addBattleLog(`ANDA MENEMBAK (${r + 1}, ${c + 1}) -> Meleset.`);
+  }
+
+  updateScoreboard();
+
+  if (state.botHp <= 0) {
+    showGameOverModal(true);
+    return;
+  }
+
+  turnStatusEl.textContent = 'Bot AI sedang membidik koordinat...';
+  // Jeda berpikir acak 600-800 ms
+  const thinkingDelay = 600 + Math.floor(Math.random() * 201);
+  state.botTimer = setTimeout(executeBotTurn, thinkingDelay);
+});
+
+const initGame = () => {
+  // Batalkan giliran bot yang masih tertunda jika game di-reset
+  if (state.botTimer) clearTimeout(state.botTimer);
+
+  state = {
+    playerMatrix: createEmptyMatrix(),
+    botMatrix: createEmptyMatrix(),
+    playerShots: createEmptyMatrix(),
+    botShots: createEmptyMatrix(),
+    playerHp: 11,
+    botHp: 11,
+    botTimer: null,
+    isPlayerTurn: true,
+    isGameOver: false
+  };
+
+  resultModalEl.classList.add('hidden');
+  battleLogEl.replaceChildren();
+  turnStatusEl.textContent = 'Giliran Anda: Klik Radar Musuh!';
+
+  renderOceanGrid(boardPlayerEl, 'player');
+  renderOceanGrid(boardBotEl, 'bot');
+  placeShipsRandomly(state.playerMatrix, boardPlayerEl, true);
+  placeShipsRandomly(state.botMatrix, boardBotEl, false);
+  updateScoreboard();
+  addBattleLog('Pertempuran dimulai! Bidik koordinat pada Radar Musuh.');
+};
+
+document.querySelector('#btn-reset').addEventListener('click', initGame);
+document.querySelector('#btn-play-again').addEventListener('click', initGame);
+
+// Jalankan permainan saat halaman siap
+initGame();
